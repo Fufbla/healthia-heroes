@@ -55,34 +55,46 @@ body{background:radial-gradient(ellipse at top,#173c48,#06131e 70%)}
 .start{box-shadow:0 5px 0 #207551;letter-spacing:.4px}.ctrl{box-shadow:inset 0 1px #ffffff1a,0 3px 0 #03151e}
 </style>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 const HEALTHIA_SUPABASE_URL='https://adakwbhxiuatjvphutgo.supabase.co';
 const HEALTHIA_SUPABASE_KEY='sb_publishable_-9XXEFzLZ-BEdmDUFSpzCQ_-m8W0Wfh';
-let healthiaDB=null;
-try{ healthiaDB=window.supabase.createClient(HEALTHIA_SUPABASE_URL,HEALTHIA_SUPABASE_KEY); }catch(e){console.warn('Supabase unavailable',e)}
+const trashScoreAPI = HEALTHIA_SUPABASE_URL + '/functions/v1/trash-blasters-leaderboard';
+const trashStandingsAPI = HEALTHIA_SUPABASE_URL + '/rest/v1/trash_blaster_scores'
+  + '?select=player_name,score,wave,hero&score=not.is.null&order=score.desc.nullslast,wave.desc.nullslast,id.asc&limit=10';
 
-async function submitGlobalScore(name,score,wave,hero){
-  if(!healthiaDB) return {ok:false,error:'Leaderboard connection unavailable'};
-  name=(name||'PLAYER').trim().slice(0,18)||'PLAYER';
-  try{
-    const {data,error}=await healthiaDB.from('trash_blaster_scores').insert({
-      player_name:name, score:Math.max(0,Math.floor(score||0)),
-      wave:Math.max(1,Math.floor(wave||1)), hero:String(hero||'summy')
-    }).select('player_name,score,wave,hero').single();
-    if(error) return {ok:false,error:error.message};
-    return {ok:true,data};
-  }catch(e){return {ok:false,error:e.message||String(e)}}
+async function trashScoreRequest(url, payload) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const result = await fetch(url, {
+      method: payload ? 'POST' : 'GET',
+      headers: payload
+        ? { 'Content-Type': 'application/json', apikey: HEALTHIA_SUPABASE_KEY }
+        : { apikey: HEALTHIA_SUPABASE_KEY },
+      body: payload ? JSON.stringify(payload) : undefined,
+      cache: 'no-store',
+      credentials: 'omit',
+      signal: controller.signal
+    });
+    const data = await result.json();
+    if (!result.ok) throw new Error(data.error || 'unavailable');
+    return data;
+  } finally {
+    clearTimeout(timer);
+  }
 }
-async function loadGlobalScores(){
-  if(!healthiaDB) throw new Error('Leaderboard connection unavailable');
-  const {data,error}=await healthiaDB.from('trash_blaster_scores')
-    .select('player_name,score,wave,hero')
-    .order('score',{ascending:false}).order('wave',{ascending:false}).limit(10);
-  if(error) throw error;
-  return data||[];
+
+async function startTrashLeaderboardRun(hero) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const { ticket } = await trashScoreRequest(trashScoreAPI, { action: 'start', hero });
+      if (typeof ticket === 'string' && ticket) return ticket;
+    } catch (_) {
+      // Gameplay continues while the leaderboard service reconnects.
+    }
+  }
+  return null;
 }
-window.HEALTHIA_LEADERBOARD={submitGlobalScore,loadGlobalScores};
 </script>
 
 <style>
@@ -379,6 +391,7 @@ const HEALTHIA_MUSIC=(()=>{
 const c=document.getElementById('game'),x=c.getContext('2d'),W=c.width,H=c.height;
 const scoreEl=document.getElementById('score'),pointsEl=document.getElementById('points'),heroNameEl=document.getElementById('heroName'),livesEl=document.getElementById('lives'),shieldHud=document.getElementById('shieldHud'),countEl=document.getElementById('count'),goalEl=document.getElementById('goal'),fill=document.getElementById('powerFill'),pc=document.getElementById('powerCard'),pb=document.getElementById('powerBtn'),ov=document.getElementById('overlay');
 let hero='summy',running=false,score=0,points=0,lives=3,charge=0,wave=1,beamDuration=.55,powerTraining=0,shield=0,shieldBoughtThisWave=false,inShop=false,boss=null,last=0,shootCd=0,enemyShotCd=0,formationT=0,formationDir=1,keys={},raf;
+let leaderboardTicket, finishedScore;
 let player,shots=[],enemyShots=[],enemies=[],particles=[],beam=0,inv=0,veeSpeed=0,powerFx='';
 const heroBtns=[...document.querySelectorAll('.heroBtn')];
 heroBtns.forEach(b=>b.onclick=()=>{hero=b.dataset.hero;heroBtns.forEach(q=>q.classList.toggle('sel',q===b))});
@@ -435,7 +448,13 @@ function damageBoss(amount=1){
 }
 
 function start(){HEALTHIA_AUDIO.unlock();HEALTHIA_MUSIC.start();
- const _pg=document.getElementById('postGlobalScoreButton');if(_pg)_pg.style.display='none';score=0;points=0;lives=3;charge=0;wave=1;beamDuration=.55;powerTraining=0;shield=0;shieldBoughtThisWave=false;inShop=false;boss=null;shots=[];enemyShots=[];particles=[];beam=0;powerFx='';inv=0;veeSpeed=0;resetPlayer();makeWave();running=true;ov.style.display='none';updateHud();last=performance.now();cancelAnimationFrame(raf);raf=requestAnimationFrame(loop)}
+ const postButton = document.getElementById('postGlobalScoreButton');
+ postButton.style.display = 'none';
+ postButton.disabled = false;
+ postButton.textContent = 'POST FINAL SCORE';
+ finishedScore = null;
+ leaderboardTicket = startTrashLeaderboardRun(hero);
+ score=0;points=0;lives=3;charge=0;wave=1;beamDuration=.55;powerTraining=0;shield=0;shieldBoughtThisWave=false;inShop=false;boss=null;shots=[];enemyShots=[];particles=[];beam=0;powerFx='';inv=0;veeSpeed=0;resetPlayer();makeWave();running=true;ov.style.display='none';updateHud();last=performance.now();cancelAnimationFrame(raf);raf=requestAnimationFrame(loop)}
 document.getElementById('start').onclick=start;
 document.getElementById('restartGame').onclick=start;
 document.getElementById('changeHero').onclick=showHeroChooser;
@@ -528,11 +547,14 @@ function nextWave(){HEALTHIA_AUDIO.play('wave');HEALTHIA_MUSIC.start();
 }
 
 function getScores(){
- try{return JSON.parse(localStorage.getItem('healthiaTrashBlastersScores')||'[]')}catch(e){return[]}
+ try {
+   const scores = JSON.parse(localStorage.getItem('healthiaTrashBlastersScores') || '[]');
+   return Array.isArray(scores) ? scores : [];
+ } catch (_) { return []; }
 }
-function saveScore(name){
+function saveScore(name, result){
  name=(name||'PLAYER').trim().slice(0,14)||'PLAYER';
- let arr=getScores();arr.push({name,score,wave,hero});arr.sort((a,b)=>b.score-a.score);arr=arr.slice(0,10);
+ let arr=getScores();arr.push({name,score:result.score,wave:result.wave,hero:result.hero});arr.sort((a,b)=>b.score-a.score);arr=arr.slice(0,10);
  try{localStorage.setItem('healthiaTrashBlastersScores',JSON.stringify(arr))}catch(e){}
  renderScores();
 }
@@ -594,26 +616,79 @@ function drawBoss(){
  x.restore();
 }
 function gameOver(){HEALTHIA_MUSIC.stop();HEALTHIA_AUDIO.play('over');
+ finishedScore = { score, wave, hero, ticket: leaderboardTicket, localSaved: false, pending: false, posted: false };
  document.getElementById('postGlobalScoreButton').style.display='block';
  running=false;ov.style.display='flex';
  ov.innerHTML=`<div class="panel"><h1>MISSION OVER</h1><p>Score: <b>${score}</b><br>Wave reached: <b>${wave}</b></p>
- <div id="leaderBox"><h3>🏆 HIGH SCORES</h3><ol id="leaderList"></ol>
- <div class="scoreForm"><input id="playerName" maxlength="14" placeholder="Your name" aria-label="Your name"><button id="postScore">POST SCORE</button></div></div>
+ <div id="leaderBox"><h3>🏆 LOCAL HIGH SCORES</h3><ol id="leaderList"></ol>
+ <div class="scoreForm"><input id="playerName" maxlength="14" placeholder="Your name" aria-label="Your name"><button id="postScore">POST SCORE</button></div><p id="globalPostStatus" role="status" hidden></p></div>
  <div style="margin-top:12px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap"><button class="start" id="again">PLAY AGAIN</button><button class="start" id="pickAgain">CHANGE HERO</button></div></div>`;
  renderScores();
- document.getElementById('postScore').onclick=async()=>{
-    const btn=document.getElementById('postScore');
-    const name=document.getElementById('playerName').value;
-    saveScore(name);
-    btn.disabled=true;btn.textContent='POSTING...';
-    const state=window.getTrashBlastersState?window.getTrashBlastersState():{score:0,wave:1,hero:'summy'};
-  const result=await window.HEALTHIA_LEADERBOARD.submitGlobalScore(name,state.score,state.wave,state.hero);
-    btn.textContent=result.ok?'POSTED GLOBAL':'LOCAL ONLY';
-    if(!result.ok) alert('Local score saved, but the global leaderboard could not post it: '+result.error);
-  };
+ document.getElementById('postScore').onclick = () =>
+   postFinishedScore(finishedScore, document.getElementById('playerName').value);
  document.getElementById('again').onclick=start;
  document.getElementById('pickAgain').onclick=showHeroChooser;
 }
+function updateScoreButtons(disabled, primary, shortcut) {
+ const post = document.getElementById('postScore');
+ const quick = document.getElementById('postGlobalScoreButton');
+ if (post) {
+   post.disabled = disabled;
+   post.textContent = primary;
+ }
+ quick.disabled = disabled;
+ quick.textContent = shortcut;
+}
+
+function showPostStatus(message) {
+ const status = document.getElementById('globalPostStatus');
+ if (status) {
+   status.hidden = !message;
+   status.textContent = message;
+ }
+}
+
+async function postFinishedScore(result, name) {
+ if (!result || result !== finishedScore || result.pending || result.posted) return;
+ result.pending = true;
+ if (!result.localSaved) {
+   saveScore(name, result);
+   result.localSaved = true;
+ }
+ updateScoreButtons(true, 'POSTING...', 'POSTING...');
+ showPostStatus('Submitting global score…');
+ try {
+   const ticket = await result.ticket;
+   if (!ticket) throw new Error('no_ticket');
+   const response = await trashScoreRequest(trashScoreAPI, {
+     action: 'submit', ticket, name, score: result.score, wave: result.wave
+   });
+   if (!response.score) throw new Error('unavailable');
+   result.posted = true;
+   if (result !== finishedScore) return;
+   updateScoreButtons(true, 'POSTED GLOBAL', 'POSTED GLOBAL');
+   showPostStatus('Score posted to the global leaderboard.');
+   openGlobalLeaderboard();
+ } catch (error) {
+   if (result !== finishedScore) return;
+   const invalidRun = ['no_ticket', 'invalid_run', 'invalid_score'].includes(error.message);
+   updateScoreButtons(invalidRun, 'POST SCORE', 'POST FINAL SCORE');
+   showPostStatus(invalidRun
+     ? 'This run could not be verified. Start a new mission to post a global score.'
+     : error.message === 'invalid_name'
+       ? 'Enter a different name and try again.'
+       : 'Could not connect to the global leaderboard. Tap Post Score to retry.');
+ } finally {
+   result.pending = false;
+ }
+}
+
+window.saveGlobalScore = async () => {
+ const result = finishedScore;
+ if (!result || result.pending || result.posted) return;
+ const name = await window.healthiaPadName('PLAYER');
+ if (name !== null) await postFinishedScore(result, name);
+};
 function circleHit(a,b,rr){return (a.x-b.x)**2+(a.y-b.y)**2<rr*rr}
 
 // Controller gameplay; keyboard and touch remain available.
@@ -888,10 +963,10 @@ window.getTrashBlastersState=()=>({score,wave,hero});
   <div style="width:min(680px,calc(100% - 24px));box-sizing:border-box;margin:20px auto;padding:20px;background:#0d2922;border:2px solid #45d68a;border-radius:18px">
     <h2 style="margin:0 0 6px;text-align:center;color:#7dffb6">HEALTHIA GLOBAL LEADERBOARD</h2>
     <p style="text-align:center;margin:0 0 18px;color:#c7e8d7">Trash Blasters • Top 10</p>
-    <div id="globalBoardStatus" style="text-align:center;margin:10px">Loading...</div>
+    <div id="globalBoardStatus" role="status" aria-live="polite" style="text-align:center;margin:10px">Loading...</div>
     <div id="globalBoardRows"></div>
     <div style="display:flex;gap:10px;justify-content:center;margin-top:18px">
-      <button onclick="refreshGlobalLeaderboard()" style="padding:12px 18px;font-weight:bold">REFRESH</button>
+      <button id="globalBoardRefresh" onclick="refreshGlobalLeaderboard()" style="padding:12px 18px;font-weight:bold">REFRESH</button>
       <button onclick="closeGlobalLeaderboard()" style="padding:12px 18px;font-weight:bold">CLOSE</button>
     </div>
   </div>
@@ -900,31 +975,64 @@ window.getTrashBlastersState=()=>({score,wave,hero});
 function heroDisplay(h){
   return h==='sadie'?'Super Sadie':h==='vee'?'Super Vee':'Super Summy';
 }
-async function refreshGlobalLeaderboard(){
-  const st=document.getElementById('globalBoardStatus'), rows=document.getElementById('globalBoardRows');
-  st.style.display='block';st.textContent='Loading global scores...';rows.innerHTML='';
-  try{
-    const data=await window.HEALTHIA_LEADERBOARD.loadGlobalScores();
-    st.style.display=data.length?'none':'block';
-    if(!data.length)st.textContent='No global scores yet.';
-    data.forEach((r,i)=>{
-      const d=document.createElement('div');
-      d.style.cssText='display:grid;grid-template-columns:34px minmax(85px,1.5fr) minmax(65px,1fr) 48px minmax(82px,1fr);gap:6px;padding:10px 4px;border-bottom:1px solid #315b4d;align-items:center;font-size:13px;';
-      const safe=document.createElement('span');safe.textContent=r.player_name||'PLAYER';
-      d.innerHTML='<b>#'+(i+1)+'</b><span class="pname"></span><b>'+Number(r.score||0).toLocaleString()+'</b><span>W'+Number(r.wave||1)+'</span><span>'+heroDisplay(r.hero)+'</span>';
-      d.querySelector('.pname').replaceWith(safe);rows.appendChild(d);
+let leaderboardRefresh = 0;
+let leaderboardTimer;
+async function refreshGlobalLeaderboard() {
+  const request = ++leaderboardRefresh;
+  const status = document.getElementById('globalBoardStatus');
+  const rows = document.getElementById('globalBoardRows');
+  const refresh = document.getElementById('globalBoardRefresh');
+  refresh.disabled = true;
+  status.style.display = 'block';
+  status.textContent = 'Loading global scores…';
+  rows.replaceChildren();
+  try {
+    const data = await trashScoreRequest(trashStandingsAPI);
+    if (request !== leaderboardRefresh) return;
+    if (!Array.isArray(data)) throw new Error('invalid_response');
+    status.style.display = data.length ? 'none' : 'block';
+    if (!data.length) status.textContent = 'No global scores yet.';
+    data.forEach((row, i) => {
+      const entry = document.createElement('div');
+      entry.style.cssText = 'display:grid;grid-template-columns:34px minmax(85px,1.5fr) minmax(65px,1fr) 48px minmax(82px,1fr);gap:6px;padding:10px 4px;border-bottom:1px solid #315b4d;align-items:center;font-size:13px;';
+      entry.innerHTML = '<b></b><span></span><b></b><span></span><span></span>';
+      const [rank, name, score, wave, hero] = entry.children;
+      rank.textContent = '#' + (i + 1);
+      name.textContent = row.player_name || 'PLAYER';
+      score.textContent = Number(row.score).toLocaleString();
+      wave.textContent = 'W' + Number(row.wave);
+      hero.textContent = heroDisplay(row.hero);
+      rows.appendChild(entry);
     });
-  }catch(e){st.style.display='block';st.textContent='Leaderboard not connected yet: '+e.message}
+  } catch (_) {
+    if (request !== leaderboardRefresh) return;
+    status.style.display = 'block';
+    status.textContent = 'Could not connect to the global leaderboard. Tap Refresh to try again.';
+  } finally {
+    if (request === leaderboardRefresh) refresh.disabled = false;
+  }
 }
-function openGlobalLeaderboard(){document.getElementById('globalLeaderboard').style.display='block';refreshGlobalLeaderboard()}
-function closeGlobalLeaderboard(){document.getElementById('globalLeaderboard').style.display='none'}
-async function saveGlobalScore(){
-  const name=await window.healthiaPadName('PLAYER');
-  if(name===null)return;
-  const result=await window.HEALTHIA_LEADERBOARD.submitGlobalScore(name,...((s)=>[s.score,s.wave,s.hero])(window.getTrashBlastersState()));
-  if(result.ok){alert('Score posted to the HEALTHIA global leaderboard!');await refreshGlobalLeaderboard();document.getElementById('globalLeaderboard').style.display='block'}
-  else alert('Score could not be posted yet: '+result.error);
+
+function openGlobalLeaderboard() {
+  document.getElementById('globalLeaderboard').style.display = 'block';
+  refreshGlobalLeaderboard();
+  clearInterval(leaderboardTimer);
+  leaderboardTimer = setInterval(() => {
+    if (!document.hidden && !document.getElementById('globalBoardRefresh').disabled) {
+      refreshGlobalLeaderboard();
+    }
+  }, 30000);
 }
+function closeGlobalLeaderboard() {
+  ++leaderboardRefresh;
+  clearInterval(leaderboardTimer);
+  document.getElementById('globalLeaderboard').style.display = 'none';
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && document.getElementById('globalLeaderboard').style.display === 'block') {
+    refreshGlobalLeaderboard();
+  }
+});
 </script>
 <div id="padKeyboard" role="dialog" aria-label="Controller keyboard"><div class="kbpanel"><h2 style="margin:4px">ENTER PLAYER NAME</h2><input id="padPreview" maxlength="18" placeholder="PLAYER" autocomplete="off"><div id="padKeys"></div><div id="padActions"><button id="padSpace">SPACE</button><button id="padDelete">⌫ DELETE</button><button id="padDone">✓ DONE</button><button id="padCancel">CANCEL</button></div><div id="padHint">D-pad / analog: move · A / Cross: type · X / Square: delete · Start: done · B / Circle: cancel</div></div></div><script id="healthia-gamepad-controls">
 (()=>{

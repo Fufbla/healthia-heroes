@@ -1,0 +1,5 @@
+project_id = "healthia-heroes"
+
+[functions.trash-blasters-leaderboard]
+# Public games issue a signed run ticket. The function verifies it before writes.
+verify_jwt = false
